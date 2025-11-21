@@ -11,6 +11,7 @@ const Dashboard = () => {
   const [dropdownVisible, setDropdownVisible] = useState(false);
   const [motivationalText, setMotivationalText] = useState("");
   const [firstName, setFirstName] = useState("User");
+  const [fullName, setFullName] = useState("User");
 
   const [myRequests, setMyRequests] = useState([]);
   const [allRequests, setAllRequests] = useState([]);
@@ -34,7 +35,11 @@ const Dashboard = () => {
     setMotivationalText(quote);
 
     getSessionUser().then((name) => {
-      if (name) setFirstName(name);
+      if (name) {
+        const userName = typeof name === 'object' ? (name.name || name.fullName || name.firstName) : name;
+        setFirstName(userName);
+        setFullName(userName);
+      }
     });
 
     // Fetch requests with loading state
@@ -82,6 +87,14 @@ const Dashboard = () => {
     };
   }, [dropdownVisible]);
 
+  const getInitials = (name) => {
+    if (!name || name === "User") return "U";
+    const nameParts = name.trim().split(' ');
+    if (nameParts.length >= 2) {
+      return (nameParts[0][0] + nameParts[nameParts.length - 1][0]).toUpperCase();
+    }
+    return name[0].toUpperCase();
+  };
 
   const renderRequestDetails = (request) => {
     if (!request) return null;
@@ -93,6 +106,11 @@ const Dashboard = () => {
     } catch (e) {
       estimation = [];
     }
+
+    // Calculate total from estimation array if totalEstimate is not available
+    const calculatedTotal = estimation.reduce((sum, row) => sum + (parseFloat(row.subtotal) || 0), 0);
+    const totalToShow = request.totalEstimate || calculatedTotal;
+
     return (
       <div className="modal-overlay" onClick={() => setShowModal(false)}>
         <div className="modal-content" onClick={e => e.stopPropagation()}>
@@ -132,6 +150,10 @@ const Dashboard = () => {
                       <td>{row.subtotal}</td>
                     </tr>
                   ))}
+                  <tr style={{fontWeight: 'bold', backgroundColor: '#f5f5f5'}}>
+                    <td colSpan="4" style={{textAlign: 'right'}}>Total Estimate:</td>
+                    <td>₹{totalToShow.toFixed(2)}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -139,8 +161,6 @@ const Dashboard = () => {
           <div style={{display:'flex', justifyContent:'flex-end', gap:'1em', marginTop:'2em'}}>
             <button className="btn" style={{background:'#4caf50', color:'white'}} onClick={() => alert('Project Approved!')}>Approve</button>
             <button className="btn" style={{background:'#f44336', color:'white'}} onClick={() => alert('Project Rejected!')}>Reject</button>
-            <button className="btn" style={{background:'##0000FF', color:'white'}} onClick={() => alert('Project Rejected!')}>See full quotation</button>
-            
           </div>
         </div>
       </div>
@@ -155,17 +175,15 @@ const Dashboard = () => {
         <div className="motivational-text">{motivationalText}</div>
         <div className="profile-container">
         <button className="profile-btn" onClick={() => setDropdownVisible(!dropdownVisible)}>
-          <img
-            src="https://pbs.twimg.com/profile_images/1607576872589889537/mQxBneCJ_400x400.jpg"
-            alt="Profile"
-            className="profile-img"
-          />
+          <div className="profile-initial">
+            {getInitials(fullName)}
+          </div>
           <span>Mr. {firstName}</span>
           <span className="arrow">&#x25BE;</span> {/* Unicode for downward arrow */}
         </button>
           {dropdownVisible && (
             <div className="dropdown">
-              <button onClick={() => navigate("/settings")}>My Profile & Settings</button>
+              <button onClick={() => navigate("/profile")}>My Profile & Settings</button>
               <button
                 className="btn"
                 style={{ background: "#f44336", color: "white" }}

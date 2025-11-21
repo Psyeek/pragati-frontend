@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import "../styles/CreateRequest.css";
 import { useNavigate } from "react-router-dom";
+import MaterialAutocomplete from "./MaterialAutocomplete";
 import { createRequest } from "../services/requestService";
 import axios from "axios";
 
@@ -16,8 +17,8 @@ const CreateRequest = () => {
   const [purpose, setPurpose] = useState("");
   const [additionalNotes, setAdditionalNotes] = useState("");
 
-  const [requestLetters, setRequestLetters] = useState([{ file: null }]);
-  const [siteImages, setSiteImages] = useState([{ file: null }]);
+  const [requestLetters, setRequestLetters] = useState([{ file: null, preview: null }]);
+  const [siteImages, setSiteImages] = useState([{ file: null, preview: null }]);
 
   const [estimationRows, setEstimationRows] = useState([
     { item: "", description: "", quantity: "", rate: "", subtotal: 0 },
@@ -28,27 +29,130 @@ const CreateRequest = () => {
   const [showPopup, setShowPopup] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Helper function to convert file to base64
+  const fileToBase64 = (file) => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => {
+        // Remove the data URL prefix (e.g., "data:application/pdf;base64,")
+        const base64 = reader.result.split(',')[1];
+        resolve(base64);
+      };
+      reader.onerror = error => reject(error);
+    });
+  };
+
+  // Cleanup object URLs on unmount
+  useEffect(() => {
+    return () => {
+      // Cleanup image preview URLs to prevent memory leaks
+      siteImages.forEach(entry => {
+        if (entry.preview) {
+          URL.revokeObjectURL(entry.preview);
+        }
+      });
+    };
+  }, []);
 
   // File/Image handlers
-  const updateFiles = (setState, index, file) => {
+  const updateRequestLetters = (index, file) => {
     if (file) {
-      const updated = [...setState];
-      updated[index].file = file;
-      setState(updated);
-      console.log(`File updated at index ${index}:`, file.name, file.size);
+      // Validate file size (max 10MB)
+      const maxSize = 10 * 1024 * 1024; // 10MB
+      if (file.size > maxSize) {
+        alert(`File size must be less than 10MB. Current size: ${(file.size / 1024 / 1024).toFixed(2)}MB`);
+        return;
+      }
+
+      // Validate file type
+      if (file.type !== 'application/pdf') {
+        alert('Please select a PDF file for request letters.');
+        return;
+      }
+
+      setRequestLetters(prev => {
+        const updated = [...prev];
+        
+        // Clean up old preview URL if it exists
+        if (updated[index] && updated[index].preview) {
+          URL.revokeObjectURL(updated[index].preview);
+        }
+
+        updated[index] = { file, preview: null }; // PDFs don't need preview
+        return updated;
+      });
     }
   };
 
-  const addField = (setState) => {
-    setState((prev) => [...prev, { file: null }]);
+  const updateSiteImages = (index, file) => {
+    if (file) {
+      // Validate file size (max 10MB)
+      const maxSize = 10 * 1024 * 1024; // 10MB
+      if (file.size > maxSize) {
+        alert(`File size must be less than 10MB. Current size: ${(file.size / 1024 / 1024).toFixed(2)}MB`);
+        return;
+      }
+
+      // Validate file type
+      if (!file.type.startsWith('image/')) {
+        alert('Please select an image file (JPG, PNG, GIF, etc.) for site images.');
+        return;
+      }
+
+      setSiteImages(prev => {
+        const updated = [...prev];
+        
+        // Clean up old preview URL if it exists
+        if (updated[index] && updated[index].preview) {
+          URL.revokeObjectURL(updated[index].preview);
+        }
+
+        // Create preview for images
+        const preview = URL.createObjectURL(file);
+        updated[index] = { file, preview };
+        return updated;
+      });
+    }
   };
 
-  const removeField = (setState, index) => {
-    setState((prev) => {
+  const addRequestLetter = () => {
+    setRequestLetters(prev => [...prev, { file: null, preview: null }]);
+  };
+
+  const addSiteImage = () => {
+    setSiteImages(prev => [...prev, { file: null, preview: null }]);
+  };
+
+  const removeRequestLetter = (index) => {
+    setRequestLetters(prev => {
+      // Clean up preview URL if it exists
+      if (prev[index] && prev[index].preview) {
+        URL.revokeObjectURL(prev[index].preview);
+      }
+      
       const updated = prev.filter((_, i) => i !== index);
       // Ensure we always have at least one field
       if (updated.length === 0) {
-        return [{ file: null }];
+        return [{ file: null, preview: null }];
+      }
+      return updated;
+    });
+  };
+
+  const removeSiteImage = (index) => {
+    setSiteImages(prev => {
+      // Clean up preview URL if it exists
+      if (prev[index] && prev[index].preview) {
+        URL.revokeObjectURL(prev[index].preview);
+      }
+      
+      const updated = prev.filter((_, i) => i !== index);
+      // Ensure we always have at least one field
+      if (updated.length === 0) {
+        return [{ file: null, preview: null }];
       }
       return updated;
     });
@@ -75,9 +179,10 @@ const CreateRequest = () => {
   };
 
   const calculateTotal = () => {
-    const total = estimationRows.reduce((acc, row) => acc + (Number(row.subtotal) || 0), 0);
-    setTotalEstimate(total.toFixed(2));
-  };
+  const total = estimationRows.reduce((acc, row) => acc + (Number(row.subtotal) || 0), 0);
+  return total.toFixed(2);
+};
+
   
 
   // Form submission
@@ -104,79 +209,131 @@ const CreateRequest = () => {
     setShowPopup(false);
     if (confirmed) {
       try {
-        const formData = new FormData();
-        formData.append("projectName", projectName);
-        formData.append("location", projectArea);
-        formData.append("status", "PENDING");
-        formData.append("workflowStep", 1);
-        formData.append("additionalNotes", additionalNotes);
-        formData.append("estimation", JSON.stringify(estimationRows));
-        formData.append("natureOfWork", natureOfWork);
-        formData.append("startDate", startDate);
-        formData.append("comment", purpose);
-
-        // Handle request letters
-        let letterCount = 0;
-        requestLetters.forEach((f, index) => {
-          if (f.file) {
-            formData.append("requestLetters", f.file);
-            letterCount++;
-            console.log(`Adding request letter: ${f.file.name} (${f.file.size} bytes)`);
+        setIsSubmitting(true);
+        // Calculate total before submission
+        calculateTotal();
+        
+        // Check if we have files to upload
+        const hasFiles = requestLetters.some(entry => entry.file) || siteImages.some(entry => entry.file);
+        
+        let response;
+        
+        if (hasFiles) {
+          // Create FormData for file upload
+          const formData = new FormData();
+          
+          // Add text data
+          formData.append('projectName', projectName);
+          formData.append('location', projectArea);
+          formData.append('status', 'PENDING');
+          formData.append('workflowStep', '1');
+          formData.append('additionalNotes', additionalNotes);
+          formData.append('estimation', JSON.stringify(estimationRows));
+          formData.append('totalEstimate', parseFloat(totalEstimate) || 0);
+          formData.append('natureOfWork', natureOfWork);
+          formData.append('startDate', startDate);
+          formData.append('comment', purpose);
+          
+          // Add request letters
+          requestLetters.forEach((entry, index) => {
+            if (entry.file) {
+              formData.append(`requestLetter_${index}`, entry.file);
+            }
+          });
+          
+          // Add site images
+          siteImages.forEach((entry, index) => {
+            if (entry.file) {
+              formData.append(`siteImage_${index}`, entry.file);
+            }
+          });
+          
+          try {
+            response = await axios.post('http://localhost:8808/api/createFlow', formData, {
+              withCredentials: true,
+            });
+          } catch (formDataError) {
+            if (formDataError.response?.status === 415) {
+              // Fallback: Convert files to base64 and send as JSON
+              const requestDataWithFiles = {
+                projectName,
+                location: projectArea,
+                status: "PENDING",
+                workflowStep: 1,
+                additionalNotes,
+                estimation: JSON.stringify(estimationRows),
+                totalEstimate: parseFloat(totalEstimate) || 0,
+                natureOfWork,
+                startDate,
+                comment: purpose,
+                requestLetters: [],
+                siteImages: []
+              };
+              
+              // Convert request letters to base64
+              for (let i = 0; i < requestLetters.length; i++) {
+                const entry = requestLetters[i];
+                if (entry.file) {
+                  const base64 = await fileToBase64(entry.file);
+                  requestDataWithFiles.requestLetters.push({
+                    name: entry.file.name,
+                    type: entry.file.type,
+                    size: entry.file.size,
+                    data: base64
+                  });
+                }
+              }
+              
+              // Convert site images to base64
+              for (let i = 0; i < siteImages.length; i++) {
+                const entry = siteImages[i];
+                if (entry.file) {
+                  const base64 = await fileToBase64(entry.file);
+                  requestDataWithFiles.siteImages.push({
+                    name: entry.file.name,
+                    type: entry.file.type,
+                    size: entry.file.size,
+                    data: base64
+                  });
+                }
+              }
+              
+              response = await axios.post('http://localhost:8808/api/createFlow-json', requestDataWithFiles, {
+                headers: { 'Content-Type': 'application/json' },
+                withCredentials: true,
+              });
+            } else {
+              throw formDataError;
+            }
           }
-        });
+        } else {
+          // Send as JSON if no files
+          const requestData = {
+            projectName,
+            location: projectArea,
+            status: "PENDING",
+            workflowStep: 1,
+            additionalNotes,
+            estimation: JSON.stringify(estimationRows),
+            totalEstimate: parseFloat(totalEstimate) || 0,
+            natureOfWork,
+            startDate,
+            comment: purpose,
+          };
 
-        // Handle site images
-        let imageCount = 0;
-        siteImages.forEach((f, index) => {
-          if (f.file) {
-            formData.append("siteImages", f.file);
-            imageCount++;
-            console.log(`Adding site image: ${f.file.name} (${f.file.size} bytes)`);
-          }
-        });
-
-        // Debug: Log FormData contents
-        console.log("FormData contents:");
-        for (let [key, value] of formData.entries()) {
-          if (value instanceof File) {
-            console.log(`${key}: File - ${value.name} (${value.size} bytes)`);
-          } else {
-            console.log(`${key}:`, value);
-          }
+          response = await axios.post('http://localhost:8808/api/createFlow-json', requestData, {
+            headers: { 'Content-Type': 'application/json' },
+            withCredentials: true,
+          });
         }
 
-        console.log("Submitting form data:", {
-          projectName,
-          projectArea,
-          natureOfWork,
-          startDate,
-          purpose,
-          additionalNotes,
-          estimationRows,
-          requestLettersCount: letterCount,
-          siteImagesCount: imageCount
-        });
-
-        // Validate that we have at least some data
-        if (!projectName.trim() && !projectArea.trim()) {
-          alert("Please fill in at least the project name and area.");
-          return;
-        }
-
-        const response = await createRequest(formData);
-        console.log("Submission successful:", response);
         setSuccessMessage("Request submitted successfully! 🎉");
         setShowSuccess(true);
         setTimeout(() => setShowSuccess(false), 3000);
       } catch (err) {
-        console.error("Submission error:", err);
-        console.error("Error details:", {
-          status: err.response?.status,
-          statusText: err.response?.statusText,
-          data: err.response?.data,
-          headers: err.response?.headers
-        });
         alert(`Submission failed: ${err.response?.data?.message || err.message || 'Unknown error'}`);
+      } finally {
+        setIsSubmitting(false);
       }
     }
   };
@@ -184,42 +341,29 @@ const CreateRequest = () => {
   // Draft
   const handleSaveDraft = async () => {
     try {
-      const formData = new FormData();
-      formData.append("projectName", projectName);
-      formData.append("location", projectArea);
-      formData.append("status", "DRAFT");
-      formData.append("workflowStep", 1);
-      formData.append("additionalNotes", additionalNotes);
-      formData.append("estimation", JSON.stringify(estimationRows));
-      formData.append("natureOfWork", natureOfWork);
-      formData.append("startDate", startDate);
-      formData.append("comment", purpose);
+      // Calculate total before saving draft
+      calculateTotal();
       
-      // Handle request letters
-      requestLetters.forEach((f, index) => {
-        if (f.file) {
-          formData.append("requestLetters", f.file);
-        }
+      const draftData = {
+        projectName,
+        location: projectArea,
+        status: "DRAFT",
+        workflowStep: 1,
+        additionalNotes,
+        estimation: JSON.stringify(estimationRows),
+        totalEstimate: parseFloat(totalEstimate) || 0,
+        natureOfWork,
+        startDate,
+        comment: purpose,
+      };
+      
+      const response = await axios.post('http://localhost:8808/api/createFlow-json', draftData, {
+        headers: { 'Content-Type': 'application/json' },
+        withCredentials: true,
       });
 
-      // Handle site images
-      siteImages.forEach((f, index) => {
-        if (f.file) {
-          formData.append("siteImages", f.file);
-        }
-      });
-
-      // Debug: Log FormData contents
-      console.log("Draft FormData contents:");
-      for (let [key, value] of formData.entries()) {
-        console.log(`${key}:`, value);
-      }
-
-      const response = await createRequest(formData);
-      console.log("Draft saved successfully:", response);
       alert("Draft saved successfully.");
     } catch (err) {
-      console.error("Draft save error:", err);
       alert(`Draft save failed: ${err.response?.data?.message || err.message || 'Unknown error'}`);
     }
   };
@@ -227,6 +371,9 @@ const CreateRequest = () => {
   // Test submission without files
   const testSubmission = async () => {
     try {
+      // Calculate total before test submission
+      calculateTotal();
+      
       const testData = {
         projectName: projectName || "Test Project",
         location: projectArea || "Test Area",
@@ -234,25 +381,18 @@ const CreateRequest = () => {
         workflowStep: 1,
         additionalNotes: additionalNotes || "Test notes",
         estimation: JSON.stringify(estimationRows),
+        totalEstimate: parseFloat(totalEstimate) || 0,
         natureOfWork: natureOfWork || "New Construction",
         startDate: startDate || "2024-01-01",
         comment: purpose || "Test purpose"
       };
 
-      console.log("Testing submission with JSON data:", testData);
-      
-      const config = {
-        headers: {
-          'Content-Type': 'application/json',
-        },
+      const response = await axios.post('http://localhost:8808/api/createFlow-json', testData, {
+        headers: { 'Content-Type': 'application/json' },
         withCredentials: true,
-      };
-
-      const response = await axios.post('http://localhost:8808/api/createFlow-json', testData, config);
-      console.log("Test submission successful:", response);
+      });
       alert("Test submission successful! The server accepts JSON data.");
     } catch (err) {
-      console.error("Test submission failed:", err);
       alert(`Test submission failed: ${err.response?.data?.message || err.message}`);
     }
   };
@@ -292,25 +432,54 @@ const CreateRequest = () => {
       case "request-letters":
         return (
           <div className="page-content">
+            <h3>Upload Request Letters (PDF files only)</h3>
+            <p style={{color: '#666', marginBottom: '20px'}}>Upload PDF files for request letters. Maximum file size: 10MB per file.</p>
             {requestLetters.map((entry, i) => (
               <div key={i} className="file-upload-container">
-                <input type="file" onChange={(e) => updateFiles(setRequestLetters, i, e.target.files[0])} />
-                <button onClick={() => removeField(setRequestLetters, i)}>✕</button>
+                <input 
+                  type="file" 
+                  accept="application/pdf" 
+                  onChange={(e) => updateRequestLetters(i, e.target.files[0])} 
+                />
+                {entry.file && (
+                  <div className="file-info">
+                    <span>📄 {entry.file.name}</span>
+                    <span>{(entry.file.size / 1024 / 1024).toFixed(2)} MB</span>
+                  </div>
+                )}
+                <button onClick={() => removeRequestLetter(i)}>✕</button>
               </div>
             ))}
-            <button className="btn" onClick={() => addField(setRequestLetters)}>Add Letter</button>
+            <button className="btn" onClick={addRequestLetter}>Add Letter</button>
           </div>
         );
       case "site-images":
         return (
           <div className="page-content">
+            <h3>Upload Site Images</h3>
+            <p style={{color: '#666', marginBottom: '20px'}}>Upload images of the project site. Supported formats: JPG, PNG, GIF. Maximum file size: 10MB per image.</p>
             {siteImages.map((entry, i) => (
               <div key={i} className="file-upload-container">
-                <input type="file" accept="image/*" onChange={(e) => updateFiles(setSiteImages, i, e.target.files[0])} />
-                <button onClick={() => removeField(setSiteImages, i)}>✕</button>
+                <input 
+                  type="file" 
+                  accept="image/*" 
+                  onChange={(e) => updateSiteImages(i, e.target.files[0])} 
+                />
+                {entry.file && (
+                  <div className="file-info">
+                    <span>🖼️ {entry.file.name}</span>
+                    <span>{(entry.file.size / 1024 / 1024).toFixed(2)} MB</span>
+                  </div>
+                )}
+                {entry.preview && (
+                  <div className="image-preview">
+                    <img src={entry.preview} alt="Preview" />
+                  </div>
+                )}
+                <button onClick={() => removeSiteImage(i)}>✕</button>
               </div>
             ))}
-            <button className="btn" onClick={() => addField(setSiteImages)}>Add Image</button>
+            <button className="btn" onClick={addSiteImage}>Add Image</button>
           </div>
         );
       case "project-estimation":
@@ -330,13 +499,45 @@ const CreateRequest = () => {
               <tbody>
                 {estimationRows.map((row, i) => (
                   <tr key={i}>
-                    <td><input value={row.item} onChange={(e) => updateEstimation(i, "item", e.target.value)} /></td>
-                    <td><input value={row.description} onChange={(e) => updateEstimation(i, "description", e.target.value)} /></td>
-                    <td><input type="number" value={row.quantity} onChange={(e) => updateEstimation(i, "quantity", e.target.value)} /></td>
-                    <td><input type="number" value={row.rate} onChange={(e) => updateEstimation(i, "rate", e.target.value)} /></td>
-                    <td><input value={row.subtotal.toFixed(2)} readOnly /></td>
-                    <td><button onClick={() => removeEstimationRow(i)}>✕</button></td>
-                  </tr>
+                  <td>
+                  <MaterialAutocomplete
+                    value={row}
+                    onChange={(val) => {
+                      updateEstimation(i, "item", val.item);
+                      updateEstimation(i, "rate", val.rate);
+                      updateEstimation(i, "description", val.itemDescription); 
+                    }}
+                  />
+                  </td>
+                  <td>
+                    <input
+                      value={row.description}
+                      onChange={(e) => updateEstimation(i, "description", e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      value={row.quantity}
+                      onChange={(e) => updateEstimation(i, "quantity", e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      value={row.rate}
+                      readOnly
+                      className="input-readonly"
+                    />
+                  </td>
+                  <td>
+                    <input value={row.subtotal.toFixed(2)} readOnly />
+                  </td>
+                  <td>
+                    <button onClick={() => removeEstimationRow(i)}>✕</button>
+                  </td>
+                </tr>
+                
                 ))}
               </tbody>
             </table>
@@ -374,10 +575,12 @@ const CreateRequest = () => {
           ))}
         </ul>
         <div className="buttons">
-          <button className="btn discard" onClick={() => navigate(-1)}>Discard</button>
-          <button className="btn submit" onClick={handleSubmit}>Save & Submit</button>
-          <button className="btn draft" onClick={handleSaveDraft}>Save Draft</button>
-          <button className="btn test" onClick={testSubmission} style={{backgroundColor: '#ffc107', color: '#000'}}>Test Submit (No Files)</button>
+          <button className="btn discard" onClick={() => navigate(-1)} disabled={isSubmitting}>Discard</button>
+          <button className="btn submit" onClick={handleSubmit} disabled={isSubmitting}>
+            {isSubmitting ? 'Submitting...' : 'Save & Submit'}
+          </button>
+          <button className="btn draft" onClick={handleSaveDraft} disabled={isSubmitting}>Save Draft</button>
+          <button className="btn test" onClick={testSubmission} style={{backgroundColor: '#ffc107', color: '#000'}} disabled={isSubmitting}>Test Submit (No Files)</button>
         </div>
       </div>
 
